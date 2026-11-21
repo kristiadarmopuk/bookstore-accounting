@@ -198,7 +198,7 @@ def render_inventory_view():
           st.warning("Спочатку додайте хоча б одного автора та видавництво!")
         else:
           author_map = {
-              f"{r['Ім\'я']} {r['Прізвище']}": r["ID"]
+              r["Ім'я"] + " " + r["Прізвище"]: r["ID"]
               for _, r in df_authors.iterrows()
           }
           pub_map = {r["Назва"]: r["ID"] for _, r in df_publishers.iterrows()}
@@ -268,7 +268,7 @@ def render_inventory_view():
         b_data = df_books[df_books["ID"] == selected_b_id].iloc[0]
 
         author_map = {
-            f"{r['Ім\'я']} {r['Прізвище']}": r["ID"]
+            r["Ім'я"] + " " + r["Прізвище"]: r["ID"]
             for _, r in df_authors.iterrows()
         }
         pub_map = {r["Назва"]: r["ID"] for _, r in df_publishers.iterrows()}
@@ -439,7 +439,7 @@ def render_inventory_view():
     if current_role == "admin" and not df_authors.empty:
       with st.expander("⚙️ Редагування та видалення авторів"):
         a_select_map = {
-            f"ID {r['ID']}: {r['Ім\'я']} {r['Прізвище']}": r["ID"]
+            f"ID {r['ID']}: " + r["Ім'я"] + " " + r["Прізвище"]: r["ID"]
             for _, r in df_authors.iterrows()
         }
         selected_a_label = st.selectbox(

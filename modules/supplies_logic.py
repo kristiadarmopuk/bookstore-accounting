@@ -61,7 +61,7 @@ def process_supply(
   cursor = conn.cursor()
 
   try:
-    cursor.execute("BEGIN TRANSACTION;")
+    cursor.execute("BEGIN IMMEDIATE;")
 
     total_amount = sum(
         item["quantity"] * item["purchase_price"] for item in items
@@ -287,7 +287,7 @@ def process_supply_import(
   conn = get_connection()
   cur = conn.cursor()
   try:
-    cur.execute("BEGIN")
+    cur.execute("BEGIN IMMEDIATE")
 
     cur.execute("SELECT id, TRIM(first_name || ' ' || last_name) FROM authors")
     authors = {_norm(name): aid for aid, name in cur.fetchall()}

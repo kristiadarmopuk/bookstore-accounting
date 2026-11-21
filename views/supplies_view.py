@@ -351,7 +351,7 @@ def render_supplies_view():
 
         df_authors_fresh = get_authors_dataframe()
         author_map_fresh = {
-            f"{r['Ім\'я']} {r['Прізвище']}": r["ID"]
+            r["Ім'я"] + " " + r["Прізвище"]: r["ID"]
             for _, r in df_authors_fresh.iterrows()
         }
 

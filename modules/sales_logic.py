@@ -69,7 +69,7 @@ def process_sale(
   conn = get_connection()
   cursor = conn.cursor()
   try:
-    cursor.execute("BEGIN")
+    cursor.execute("BEGIN IMMEDIATE")
 
     discount = 0
     if customer_id:
