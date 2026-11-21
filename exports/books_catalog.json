@@ -1,0 +1,34 @@
+[
+    {
+        "id": 1,
+        "title": "Воно",
+        "genre": "Жахи",
+        "price": 450.0,
+        "stock_quantity": 7,
+        "year": 2019
+    },
+    {
+        "id": 2,
+        "title": "Гаррі Поттер і філософський камінь",
+        "genre": "Фентезі",
+        "price": 350.0,
+        "stock_quantity": 13,
+        "year": 2020
+    },
+    {
+        "id": 3,
+        "title": "Три товариші",
+        "genre": "Роман",
+        "price": 280.0,
+        "stock_quantity": 8,
+        "year": 2021
+    },
+    {
+        "id": 4,
+        "title": "Врятувати шостого",
+        "genre": "Романтика",
+        "price": 850.0,
+        "stock_quantity": 8,
+        "year": 2026
+    }
+]

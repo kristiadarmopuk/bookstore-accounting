@@ -1,0 +1,6 @@
+bookstore.db*
+bookstore_backup_*.db
+__pycache__/
+.venv/
+.pytest_cache/
+.coverage
