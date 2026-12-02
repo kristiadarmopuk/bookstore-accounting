@@ -1,7 +1,6 @@
 import datetime
 import pandas as pd
 import streamlit as st
-from database import get_connection
 from modules.inventory_logic import (
     get_authors_dataframe,
     get_books_dataframe,
@@ -14,6 +13,7 @@ from modules.supplies_logic import (
     prepare_supply_import,
     process_supply,
     process_supply_import,
+    register_book_for_supply,
     supply_import_template_csv,
 )
 from views.ui import (
@@ -387,68 +387,42 @@ def render_supplies_view():
           ):
             st.error("Ім'я та прізвище нового автора обов'язкові!")
           else:
-            conn_db = get_connection()
-            cur_db = conn_db.cursor()
-            try:
-              cur_db.execute("BEGIN TRANSACTION;")
-
-              # 1. Якщо автор новий — створюємо його в БД
-              if is_new_author:
-                cur_db.execute(
-                    """
-                                    INSERT INTO authors (first_name, last_name, country)
-                                    VALUES (?, ?, ?)
-                                """,
-                    (
-                        na_fname.strip(),
-                        na_lname.strip(),
-                        na_country.strip(),
-                    ),
-                )
-                author_id = cur_db.lastrowid
-              else:
-                author_id = author_map_fresh[nb_author_label]
-
-              # 2. Створюємо саму книгу в БД із початковим залишком 0
-              cur_db.execute(
-                  """
-                                INSERT INTO books (title, author_id, publisher_id, genre, price, stock_quantity, year)
-                                VALUES (?, ?, ?, ?, ?, 0, ?)
-                            """,
-                  (
-                      nb_title.strip(),
-                      author_id,
-                      publisher_id,
-                      nb_genre,
-                      float(nb_sell_price),
-                      int(nb_year),
-                  ),
-              )
-              book_id = cur_db.lastrowid
-
-              conn_db.commit()
-              conn_db.close()
-
-              # 3. Додаємо в кошик поточної накладної вже як реальну книгу з БД
+            new_author = (
+                {
+                    "first_name": na_fname,
+                    "last_name": na_lname,
+                    "country": na_country,
+                }
+                if is_new_author
+                else None
+            )
+            ok, err, book_id = register_book_for_supply(
+                title=nb_title,
+                publisher_id=publisher_id,
+                genre=nb_genre,
+                sell_price=nb_sell_price,
+                year=nb_year,
+                author_id=(
+                    None if is_new_author else author_map_fresh[nb_author_label]
+                ),
+                new_author=new_author,
+            )
+            if ok:
+              # Додаємо в накладну вже як реальну книгу з БД
               st.session_state["current_supply_items"].append({
                   "book_id": book_id,
                   "title": nb_title.strip(),
                   "quantity": int(nb_qty),
                   "purchase_price": float(nb_purchase_price),
               })
-
               st.session_state["clear_inputs_flag"] = True
               st.toast(
-                  f"Книгу '{nb_title.strip()}' та автора успішно зареєстровано"
-                  " в БД!",
+                  f"Книгу '{nb_title.strip()}' успішно зареєстровано в БД!",
                   icon="✨",
               )
               st.rerun()
-
-            except Exception as ex:
-              conn_db.rollback()
-              conn_db.close()
-              st.error(f"Помилка створення запису в БД: {str(ex)}")
+            else:
+              st.error(f"Помилка створення запису в БД: {err}")
 
       st.markdown("---")
       st.subheader(

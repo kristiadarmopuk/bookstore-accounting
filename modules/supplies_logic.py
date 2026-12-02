@@ -104,6 +104,50 @@ def process_supply(
     conn.close()
     return False, f"Помилка проведення поставки: {str(e)}"
 
+
+def register_book_for_supply(
+    title: str,
+    publisher_id: int,
+    genre: str,
+    sell_price: float,
+    year: int,
+    author_id: int | None = None,
+    new_author: dict | None = None,
+) -> tuple[bool, str, int | None]:
+  """Створює (за потреби) автора й нову книгу з нульовим залишком в одній транзакції."""
+  conn = get_connection()
+  cur = conn.cursor()
+  try:
+    cur.execute("BEGIN IMMEDIATE")
+    if new_author:
+      cur.execute(
+          "INSERT INTO authors (first_name, last_name, country)"
+          " VALUES (?, ?, ?)",
+          (
+              new_author["first_name"].strip(),
+              new_author["last_name"].strip(),
+              new_author.get("country", "").strip(),
+          ),
+      )
+      author_id = cur.lastrowid
+    cur.execute(
+        """
+        INSERT INTO books (title, author_id, publisher_id, genre, price,
+                           stock_quantity, year, cost_price)
+        VALUES (?, ?, ?, ?, ?, 0, ?, 0)
+        """,
+        (title.strip(), author_id, publisher_id, genre.strip(),
+         float(sell_price), int(year)),
+    )
+    book_id = cur.lastrowid
+    conn.commit()
+    return True, "", book_id
+  except Exception as e:
+    conn.rollback()
+    return False, str(e), None
+  finally:
+    conn.close()
+
 # ІМПОРТ НАКЛАДНОЇ З ФАЙЛУ (CSV / JSON / XML)
 _SUPPLY_ALIASES = {
     "title": "title",

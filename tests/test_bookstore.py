@@ -181,6 +181,21 @@ def test_invariant_after_mixed_operations(db):
   update_book(6, "1984", 5, 4, "Антиутопія", 290.0, 20, 2021) 
   check_invariant()
 
+def test_trigger_logs_initial_stock(db):
+  conn = get_connection()
+  conn.execute(
+      "INSERT INTO books (title, price, stock_quantity, cost_price)"
+      " VALUES ('Тест', 100, 7, 60)"
+  )
+  conn.commit()
+  conn.close()
+  rows = q(
+      "SELECT movement_type, quantity_change FROM stock_movements"
+      " WHERE book_id = (SELECT id FROM books WHERE title = 'Тест')"
+  )
+  assert rows == [("initial", 7)]
+  check_invariant()
+
 
 # Ролі
 @pytest.mark.parametrize("role,expected", [("admin", 8), ("cashier", 4), ("analyst", 4)])

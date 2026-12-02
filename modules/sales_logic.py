@@ -2,148 +2,165 @@ import datetime
 
 import pandas as pd
 from database import get_connection
-from models import Customer
 
 
-def get_customer_by_phone(phone: str) -> Customer | None:
-  """Шукає клієнта за номером телефону. Повертає Customer або None."""
+def get_customer_by_phone(phone: str) -> dict | None:
+  """Шукає клієнта за номером телефону. Повертає словник або None."""
   conn = get_connection()
-  cursor = conn.cursor()
-  cursor.execute(
-      "SELECT id, full_name, phone, discount_percent FROM customers WHERE phone"
-      " = ?",
-      (phone,),
+  cur = conn.cursor()
+  cur.execute(
+      "SELECT id, full_name, phone, discount_percent FROM customers"
+      " WHERE phone = ?",
+      (phone.strip(),),
   )
-  row = cursor.fetchone()
+  row = cur.fetchone()
   conn.close()
-  if row:
-    return Customer(
-        id=row[0],
-        full_name=row[1],
-        phone=row[2],
-        discount_percent=row[3] or 0,
-    )
-  return None
+  if not row:
+    return None
+  return {
+      "id": row[0],
+      "full_name": row[1],
+      "phone": row[2],
+      "discount_percent": int(row[3] or 0),
+  }
 
 
 def add_customer(
     full_name: str, phone: str, discount_percent: int = 0
 ) -> tuple[bool, str, int | None]:
-  """Реєструє нового клієнта. Знижка обмежена до 5% задля безпеки підприємства."""
-  if not full_name.strip() or not phone.strip():
-    return False, "Заповніть усі поля клієнта!", None
+  """Швидка реєстрація клієнта програми лояльності."""
+  full_name = (full_name or "").strip()
+  phone = (phone or "").strip()
+  if not full_name:
+    return False, "Вкажіть ПІБ клієнта!", None
+  if not phone:
+    return False, "Вкажіть телефон клієнта!", None
+  if not 0 <= int(discount_percent) <= 100:
+    return False, "Некоректний відсоток знижки!", None
 
-  if discount_percent > 5:
-    discount_percent = 5
-
+  conn = get_connection()
   try:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO customers (full_name, phone, discount_percent) VALUES (?,"
-        " ?, ?)",
-        (full_name.strip(), phone.strip(), discount_percent),
+    cur = conn.cursor()
+    cur.execute("SELECT 1 FROM customers WHERE phone = ?", (phone,))
+    if cur.fetchone():
+      return False, f"Клієнт із телефоном {phone} вже існує!", None
+    cur.execute(
+        "INSERT INTO customers (full_name, phone, discount_percent)"
+        " VALUES (?, ?, ?)",
+        (full_name, phone, int(discount_percent)),
     )
     conn.commit()
-    new_id = cursor.lastrowid
-    conn.close()
-    return True, f"Клієнта «{full_name}» успішно зареєстровано!", new_id
+    return True, f"Клієнта «{full_name}» зареєстровано!", cur.lastrowid
   except Exception as e:
-    return (
-        False,
-        f"Помилка створення клієнта (можливо, телефон вже існує): {str(e)}",
-        None,
-    )
+    conn.rollback()
+    return False, f"Помилка бази даних: {e}", None
+  finally:
+    conn.close()
 
 
 def process_sale(
-    cart_items: list,
+    cart_items: list[dict],
     user_id: int,
     customer_id: int | None,
     payment_type: str,
 ) -> tuple[bool, str]:
+  """Оформлює чек ОДНІЄЮ транзакцією.
 
+  Залишок списує тригер БД (trg_sale_items_after_insert), він же пише
+  журнал руху й перевіряє наявність товару.
+  """
   if not cart_items:
     return False, "Кошик порожній!"
 
   conn = get_connection()
-  cursor = conn.cursor()
+  cur = conn.cursor()
   try:
-    cursor.execute("BEGIN IMMEDIATE")
+    cur.execute("BEGIN IMMEDIATE")
 
     discount = 0
-    if customer_id:
-      cursor.execute(
-          "SELECT discount_percent FROM customers WHERE id = ?", (customer_id,)
+    if customer_id is not None:
+      cur.execute(
+          "SELECT discount_percent FROM customers WHERE id = ?",
+          (customer_id,),
       )
-      res = cursor.fetchone()
-      if res:
-        discount = res[0] or 0
+      row = cur.fetchone()
+      if row:
+        discount = int(row[0] or 0)
+      else:
+        customer_id = None
     factor = 1 - discount / 100
 
-
     lines = []
+    subtotal = 0.0
+    total = 0.0
     for item in cart_items:
-      cursor.execute(
-          "SELECT title, price, cost_price, stock_quantity FROM books"
-          " WHERE id = ?",
-          (item["book_id"],),
-      )
-      book = cursor.fetchone()
-      if not book:
-        raise ValueError(f"Товар з ID {item['book_id']} не знайдено!")
-      title, price, cost_price, stock = book
       qty = int(item["quantity"])
-      if stock < qty:
-        raise ValueError(
-            f"Недостатньо товару «{title}» на складі! Доступно: {stock} шт."
-        )
-      lines.append((item["book_id"], qty, price, cost_price))
+      if qty <= 0:
+        raise ValueError("Кількість має бути більшою за 0!")
+      cur.execute(
+          "SELECT title, price, cost_price FROM books WHERE id = ?",
+          (int(item["book_id"]),),
+      )
+      book = cur.fetchone()
+      if not book:
+        raise ValueError(f"Книгу з ID {item['book_id']} не знайдено!")
+      title, price, cost = book[0], float(book[1]), float(book[2] or 0)
+      line_sum = price * qty
+      line_total = round(line_sum * factor, 2)
+      subtotal += line_sum
+      total += line_total
+      lines.append((int(item["book_id"]), qty, price, cost, line_total))
 
-    subtotal = sum(q * p for _, q, p, _ in lines)
-    total = round(subtotal * factor, 2)
-
-    cursor.execute(
+    cur.execute(
         """
-            INSERT INTO sales (user_id, customer_id, payment_type,
-                               discount_percent, subtotal, total_amount)
-            VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO sales (user_id, customer_id, payment_type,
+                           discount_percent, subtotal, total_amount)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (user_id, customer_id, payment_type, discount, round(subtotal, 2), total),
+        (
+            user_id,
+            customer_id,
+            payment_type,
+            discount,
+            round(subtotal, 2),
+            round(total, 2),
+        ),
     )
-    sale_id = cursor.lastrowid
+    sale_id = cur.lastrowid
 
-    for book_id, qty, price, cost_price in lines:
-      cursor.execute(
+    for book_id, qty, price, cost, line_total in lines:
+      cur.execute(
           """
-                INSERT INTO sale_items (sale_id, book_id, quantity, price,
-                                        cost_price, line_total)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """,
-          (sale_id, book_id, qty, price, cost_price, round(qty * price * factor, 2)),
+          INSERT INTO sale_items (sale_id, book_id, quantity, price,
+                                  cost_price, line_total)
+          VALUES (?, ?, ?, ?, ?, ?)
+          """,
+          (sale_id, book_id, qty, price, cost, line_total),
       )
 
     conn.commit()
-    return True, f"Продаж успішно оформлено! Чек №{sale_id} на суму {total:.2f} грн."
+    return True, f"Продаж оформлено! Чек №{sale_id} на суму {total:.2f} грн."
   except Exception as e:
     conn.rollback()
-    return False, f"Помилка проведення продажу: {str(e)}"
+    return False, f"Помилка оформлення продажу: {e}"
   finally:
     conn.close()
 
-# ПЕРЕГЛЯД ЧЕКІВ (лише читання)
+
 def get_sales_date_bounds(
     only_user_id: int | None = None,
 ) -> tuple[datetime.date | None, datetime.date | None]:
   """Перша й остання дата чеків (для значень фільтра за замовчуванням)."""
-  query = "SELECT MIN(DATE(sale_date)), MAX(DATE(sale_date)) FROM sales"
-  params: tuple = ()
-  if only_user_id is not None:
-    query += " WHERE user_id = ?"
-    params = (only_user_id,)
   conn = get_connection()
   cur = conn.cursor()
-  cur.execute(query, params)
+  if only_user_id is None:
+    cur.execute("SELECT MIN(DATE(sale_date)), MAX(DATE(sale_date)) FROM sales")
+  else:
+    cur.execute(
+        "SELECT MIN(DATE(sale_date)), MAX(DATE(sale_date)) FROM sales"
+        " WHERE user_id = ?",
+        (only_user_id,),
+    )
   first, last = cur.fetchone()
   conn.close()
   if not first:
@@ -160,7 +177,7 @@ def get_sales_list_dataframe(
     only_user_id: int | None = None,
     payment_type: str | None = None,
 ) -> pd.DataFrame:
-  """Список чеків за період. only_user_id - показати лише чеки цього касира."""
+  """Список чеків за період (включно з обома датами)."""
   conditions = ["DATE(s.sale_date) BETWEEN ? AND ?"]
   params: list = [start_date.isoformat(), end_date.isoformat()]
   if only_user_id is not None:
@@ -197,9 +214,9 @@ def get_sales_list_dataframe(
 def get_sale_items_dataframe(
     sale_id: int, only_user_id: int | None = None
 ) -> pd.DataFrame:
-  """Позиції одного чека. Для касира додатково перевіряється, що чек його."""
+  """Позиції одного чека. Для касира - лише якщо чек його власний."""
   query = """
-        SELECT b.title AS "Книга",
+        SELECT COALESCE(b.title, '(книгу видалено)') AS "Книга",
                si.quantity AS "Кількість",
                si.price AS "Ціна (грн)",
                si.line_total AS "Сума зі знижкою (грн)"
@@ -207,7 +224,7 @@ def get_sale_items_dataframe(
         JOIN sales s ON s.id = si.sale_id
         LEFT JOIN books b ON b.id = si.book_id
         WHERE si.sale_id = ?
-    """
+  """
   params: list = [sale_id]
   if only_user_id is not None:
     query += " AND s.user_id = ?"

@@ -379,7 +379,7 @@ def import_books_dataframe(
   conn = get_connection()
   cur = conn.cursor()
   try:
-    cur.execute("EGIN IMMEDIATE")
+    cur.execute("BEGIN IMMEDIATE")
     cur.execute("SELECT id, TRIM(first_name || ' ' || last_name) FROM authors")
     authors = {name.lower(): aid for aid, name in cur.fetchall()}
     cur.execute("SELECT id, name FROM publishers")
